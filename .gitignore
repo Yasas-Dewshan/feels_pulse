@@ -1,0 +1,26 @@
+# Dependencies
+node_modules/
+
+# Build outputs
+dist/
+out/
+release/
+
+# Local environment & secrets
+.env
+.env.*
+*.pem
+*.key
+*.pfx
+*.p12
+
+# Runtime data & logs
+*.log
+npm-debug.log*
+feels-pulse-data.json
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

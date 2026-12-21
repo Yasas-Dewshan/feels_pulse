@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none';"
+  />
+  <title>FEeLS Pulse</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Draggable Title Bar -->
+    <header class="titlebar">
+      <div class="brand">
+        <div class="brand-dot"></div>
+        <div>
+          <h1>FEeLS Pulse</h1>
+          <span id="syncStatus" class="sync-status">Not synced yet</span>
+        </div>
+      </div>
+
+      <div class="titlebar-actions">
+        <button id="addTaskBtn" class="icon-btn" title="Add custom task">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2">
+            <line x1="12" y1="5" x2="12" y2="19" />
+            <line x1="5" y1="12" x2="19" y2="12" />
+          </svg>
+        </button>
+        <button id="pinBtn" class="icon-btn" title="Pin window always on top">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M12 17v5" />
+            <path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16h14v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1v4.76z" />
+          </svg>
+        </button>
+        <button id="syncBtn" class="icon-btn" title="Sync now">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+            <polyline points="21 3 21 9 15 9" />
+          </svg>
+        </button>
+        <button id="settingsBtn" class="icon-btn" title="Settings & Account">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="12" cy="12" r="3" />
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+          </svg>
+        </button>
+        <button id="hideBtn" class="icon-btn close-btn" title="Hide to system tray">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2">
+            <line x1="18" y1="6" x2="6" y2="18" />
+            <line x1="6" y1="6" x2="18" y2="18" />
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Error Banner -->
+    <div id="errorBanner" class="error-banner hidden"></div>
+
+    <!-- Interactive Summary Stats -->
+    <section class="stats-bar" id="statsBar">
+      <button class="stat-pill active-stat" data-stat="active" title="Show all active assignments">
+        <span class="stat-num" id="statActive">0</span>
+        <span class="stat-label">Active</span>
+      </button>
+      <button class="stat-pill urgent" data-stat="urgent" title="Filter urgent & overdue assignments">
+        <span class="stat-num" id="statUrgent">0</span>
+        <span class="stat-label">Urgent (&lt;24h)</span>
+      </button>
+      <button class="stat-pill new-today" data-stat="new" title="Filter assignments discovered today">
+        <span class="stat-num" id="statNew">0</span>
+        <span class="stat-label">New Today</span>
+      </button>
+    </section>
+
+    <!-- Filter & Group Controls -->
+    <section class="controls">
+      <div class="segmented" id="filterTabs">
+        <button class="seg-btn active" data-filter="active">Active</button>
+        <button class="seg-btn" data-filter="completed">Done</button>
+        <button class="seg-btn" data-filter="removed">Removed</button>
+      </div>
+      <div class="segmented" id="groupTabs">
+        <button class="seg-btn active" data-group="deadline">By Deadline</button>
+        <button class="seg-btn" data-group="course">By Course</button>
+      </div>
+    </section>
+
+    <!-- Quick Search / Course Filter -->
+    <section class="search-wrap">
+      <svg class="search-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2">
+        <circle cx="11" cy="11" r="8" />
+        <line x1="21" y1="21" x2="16.65" y2="16.65" />
+      </svg>
+      <input type="text" id="searchInput" class="search-input" placeholder="Search assignments or course (e.g. CO527)..." />
+      <button id="clearSearchBtn" class="search-clear hidden" title="Clear search">&times;</button>
+    </section>
+
+    <!-- Main List -->
+    <main id="assignmentList" class="assignment-list">
+      <!-- Populated by app.js -->
+    </main>
+
+    <!-- Add Custom Task Modal -->
+    <div id="addTaskModal" class="modal hidden">
+      <div class="modal-card">
+        <div class="modal-header">
+          <h2>Add Custom Task</h2>
+          <button id="closeAddTaskBtn" class="icon-btn" title="Close">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2">
+              <line x1="18" y1="6" x2="6" y2="18" />
+              <line x1="6" y1="6" x2="18" y2="18" />
+            </svg>
+          </button>
+        </div>
+
+        <form id="addTaskForm" class="settings-form">
+          <label class="field">
+            <span>Task Title</span>
+            <input type="text" id="taskTitleInput" placeholder="e.g. Project Demo / Viva Prep" required />
+          </label>
+          <label class="field">
+            <span>Course or Tag (optional)</span>
+            <input type="text" id="taskCourseInput" placeholder="e.g. CO527 or Personal" />
+          </label>
+          <label class="field">
+            <span>Due Date &amp; Time</span>
+            <input type="datetime-local" id="taskDueInput" required />
+          </label>
+          <div class="modal-actions">
+            <button type="submit" class="btn-primary">Add Task</button>
+            <button type="button" id="cancelAddTaskBtn" class="btn-secondary">Cancel</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Settings / Login Overlay -->
+    <div id="settingsModal" class="modal hidden">
+      <div class="modal-card">
+        <div class="modal-header">
+          <h2>Settings &amp; FEeLS Account</h2>
+          <button id="closeSettingsBtn" class="icon-btn" title="Close">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2">
+              <line x1="18" y1="6" x2="6" y2="18" />
+              <line x1="6" y1="6" x2="18" y2="18" />
+            </svg>
+          </button>
+        </div>
+
+        <form id="credsForm" class="settings-form">
+          <label class="field">
+            <span>FEeLS URL</span>
+            <input type="url" id="baseUrlInput" value="https://feels.pdn.ac.lk" required />
+          </label>
+          <label class="field">
+            <span>Username</span>
+            <input type="text" id="usernameInput" placeholder="e.g. e20xxx" autocomplete="username" required />
+          </label>
+          <label class="field">
+            <span>Password</span>
+            <input type="password" id="passwordInput" placeholder="Your FEeLS password" autocomplete="current-password" required />
+          </label>
+
+          <label class="toggle-row">
+            <span>Remember my login (Windows encrypted)</span>
+            <input type="checkbox" id="rememberToggle" checked />
+          </label>
+
+          <div class="divider"></div>
+
+          <label class="toggle-row">
+            <span>Launch automatically on Windows login</span>
+            <input type="checkbox" id="autoStartToggle" checked />
+          </label>
+
+          <label class="field inline-field">
+            <span>Urgent alert threshold (hours)</span>
+            <input type="number" id="urgentHoursInput" min="1" max="168" value="24" />
+          </label>
+
+          <div id="modalMessage" class="modal-message hidden"></div>
+
+          <div class="modal-actions">
+            <button type="submit" id="saveCredsBtn" class="btn-primary">Save &amp; Sync</button>
+            <button type="button" id="signOutBtn" class="btn-secondary hidden">Sign Out</button>
+          </div>
+
+          <div class="divider"></div>
+
+          <button type="button" id="quitAppBtn" class="btn-danger-ghost">
+            Exit FEeLS Pulse Permanently
+          </button>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

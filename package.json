@@ -1,0 +1,49 @@
+{
+  "name": "feels-pulse",
+  "version": "1.0.0",
+  "description": "FEeLS (feels.pdn.ac.lk) assignment tracker and deadline reminder in your Windows system tray.",
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron .",
+    "build": "electron-builder --win"
+  },
+  "keywords": [
+    "feels",
+    "moodle",
+    "assignments",
+    "todo",
+    "electron"
+  ],
+  "author": "Yasas",
+  "license": "MIT",
+  "devDependencies": {
+    "electron": "^35.0.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.feels.pulse",
+    "productName": "FEeLS Pulse",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "src/**/*",
+      "package.json"
+    ],
+    "win": {
+      "signAndEditExecutable": false,
+      "target": [
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
+    }
+  }
+}
