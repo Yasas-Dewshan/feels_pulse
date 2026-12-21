@@ -174,6 +174,8 @@ function createWindow() {
     minHeight: 460,
     frame: false,
     transparent: true,
+    backgroundColor: '#00000000',
+    hasShadow: false,
     resizable: true,
     alwaysOnTop: Boolean(storage && storage.getSettings().alwaysOnTop),
     show: false,
