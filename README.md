@@ -39,8 +39,8 @@ A lightweight Windows desktop & system-tray assignment tracker for **FEeLS** (`f
 
 ### Run in Development
 ```powershell
-git clone https://github.com/<your-username>/feels-pulse.git
-cd feels-pulse
+git clone https://github.com/Yasas-Dewshan/feels_pulse.git
+cd feels_pulse
 npm install
 npm start
 ```
