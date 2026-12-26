@@ -37,6 +37,7 @@ const els = {
   rememberToggle: document.getElementById('rememberToggle'),
   autoStartToggle: document.getElementById('autoStartToggle'),
   urgentHoursInput: document.getElementById('urgentHoursInput'),
+  checkIntervalInput: document.getElementById('checkIntervalInput'),
   modalMessage: document.getElementById('modalMessage'),
   saveCredsBtn: document.getElementById('saveCredsBtn'),
   signOutBtn: document.getElementById('signOutBtn'),
@@ -304,6 +305,7 @@ function openSettings() {
     els.rememberToggle.checked = appState.hasCredentials ? Boolean(appState.isRemembered) : true;
     els.autoStartToggle.checked = Boolean(appState.settings.autoStart);
     els.urgentHoursInput.value = appState.settings.urgentHours || 24;
+    els.checkIntervalInput.value = appState.settings.checkIntervalMinutes || 10;
     els.signOutBtn.classList.toggle('hidden', !appState.hasCredentials);
   }
   els.modalMessage.classList.add('hidden');
@@ -432,6 +434,11 @@ els.autoStartToggle.addEventListener('change', () => {
 els.urgentHoursInput.addEventListener('change', () => {
   const val = Math.max(1, Math.min(168, Number(els.urgentHoursInput.value) || 24));
   window.feelsAPI.updateSettings({ urgentHours: val });
+});
+
+els.checkIntervalInput.addEventListener('change', () => {
+  const val = Math.max(1, Math.min(1440, Number(els.checkIntervalInput.value) || 10));
+  window.feelsAPI.updateSettings({ checkIntervalMinutes: val });
 });
 
 els.credsForm.addEventListener('submit', async (e) => {

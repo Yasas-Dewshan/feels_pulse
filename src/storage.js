@@ -8,6 +8,7 @@ const DEFAULT_DATA = {
     autoStart: true,
     alwaysOnTop: false,
     urgentHours: 24,
+    checkIntervalMinutes: 10,
     lastSyncDate: null,
     lastSyncTime: null,
     lastSyncError: null,

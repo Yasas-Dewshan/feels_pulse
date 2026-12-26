@@ -24,6 +24,7 @@ let storage = null;
 let isQuitting = false;
 let isSyncing = false;
 let sessionCredentials = null; // used when user unchecks "Remember my login"
+let backgroundTimer = null;
 
 function formatRemainingShort(dueTimestamp) {
   const diffSec = dueTimestamp - Math.floor(Date.now() / 1000);
@@ -303,9 +304,21 @@ function registerIpc() {
     if (typeof partial.urgentHours === 'number' && Number.isFinite(partial.urgentHours)) {
       allowed.urgentHours = Math.max(1, Math.min(168, Math.round(partial.urgentHours)));
     }
+    if (
+      typeof partial.checkIntervalMinutes === 'number' &&
+      Number.isFinite(partial.checkIntervalMinutes)
+    ) {
+      allowed.checkIntervalMinutes = Math.max(
+        1,
+        Math.min(1440, Math.round(partial.checkIntervalMinutes))
+      );
+    }
     const updated = storage.updateSettings(allowed);
     if (typeof allowed.autoStart === 'boolean') {
       applyAutoStart(allowed.autoStart);
+    }
+    if (typeof allowed.checkIntervalMinutes === 'number') {
+      startBackgroundTimer();
     }
     broadcastState();
     return updated;
@@ -355,6 +368,28 @@ function registerIpc() {
   });
 }
 
+function startBackgroundTimer() {
+  if (backgroundTimer) {
+    clearInterval(backgroundTimer);
+  }
+  const mins = Math.max(1, storage.getSettings().checkIntervalMinutes || 10);
+  backgroundTimer = setInterval(() => {
+    if (storage.hasCredentials() && !storage.hasSyncedToday()) {
+      performSync({ notify: true });
+    } else {
+      const { alerts, shouldAutoPopup } = storage.checkDeadlineAlerts();
+      const hasAlerts =
+        alerts['1h'].length > 0 || alerts['6h'].length > 0 || alerts.urgent.length > 0;
+      if (hasAlerts || shouldAutoPopup) {
+        dispatchDeadlineAlerts(alerts, shouldAutoPopup);
+        broadcastState();
+      } else {
+        updateTrayAppearance();
+      }
+    }
+  }, mins * 60 * 1000);
+}
+
 app.on('second-instance', () => {
   showMainWindow();
 });
@@ -380,24 +415,7 @@ app.whenReady().then(() => {
     performSync({ notify: true });
   }
 
-  // Background check every 10 minutes:
-  // 1) If a new day rolled over while PC stayed on, sync automatically
-  // 2) Check multi-stage deadline alerts (24h, 6h, 1h) & auto-popup (<2h)
-  setInterval(() => {
-    if (storage.hasCredentials() && !storage.hasSyncedToday()) {
-      performSync({ notify: true });
-    } else {
-      const { alerts, shouldAutoPopup } = storage.checkDeadlineAlerts();
-      const hasAlerts =
-        alerts['1h'].length > 0 || alerts['6h'].length > 0 || alerts.urgent.length > 0;
-      if (hasAlerts || shouldAutoPopup) {
-        dispatchDeadlineAlerts(alerts, shouldAutoPopup);
-        broadcastState();
-      } else {
-        updateTrayAppearance();
-      }
-    }
-  }, 10 * 60 * 1000);
+  startBackgroundTimer();
 });
 
 app.on('window-all-closed', (event) => {
