@@ -156,6 +156,8 @@ class Storage {
           firstSeenDate: today,
           firstSeenAt: nowSec,
           notifiedUrgent: false,
+          notifiedStages: [],
+          autoPopped: false,
           lastUpdated: nowSec,
         };
         this.data.assignments[id] = record;
@@ -183,30 +185,18 @@ class Storage {
         }
         existing.lastUpdated = nowSec;
       }
-
-      const current = this.data.assignments[id];
-      const remaining = (current.dueTimestamp || 0) - nowSec;
-      if (
-        !current.removed &&
-        !current.submitted &&
-        !current.manuallyDone &&
-        !current.notifiedUrgent &&
-        remaining > 0 &&
-        remaining <= urgentThresholdSec
-      ) {
-        current.notifiedUrgent = true;
-        newlyUrgent.push(current);
-      }
     }
 
     this.data.settings.lastSyncDate = today;
     this.data.settings.lastSyncTime = Date.now();
     this.data.settings.lastSyncError = null;
+    const { alerts, shouldAutoPopup } = this.checkDeadlineAlerts({ save: false });
     this._save();
 
     return {
       newAssignments,
-      newlyUrgent,
+      alerts,
+      shouldAutoPopup,
       allAssignments: this.getAssignments(),
     };
   }
@@ -253,30 +243,69 @@ class Storage {
     return record;
   }
 
-  checkUrgentPending() {
+  /**
+   * Multi-stage deadline escalation:
+   * - Stage '1h' (<= 1h remaining): Final call alert
+   * - Stage '6h' (<= 6h remaining): 6-hour warning
+   * - Stage 'urgent' (<= urgentHours, default 24h): Urgent reminder
+   * - Auto-popup: triggers once per assignment when <= 2h remaining
+   */
+  checkDeadlineAlerts({ save = true } = {}) {
     const nowSec = Math.floor(Date.now() / 1000);
-    const urgentThresholdSec = (this.data.settings.urgentHours || 24) * 3600;
-    const newlyUrgent = [];
+    const urgentHours = this.data.settings.urgentHours || 24;
+    const stages = [
+      { key: '1h', maxSec: 1 * 3600 },
+      { key: '6h', maxSec: 6 * 3600 },
+      { key: 'urgent', maxSec: urgentHours * 3600 },
+    ];
+
+    const alerts = { '1h': [], '6h': [], urgent: [] };
+    let shouldAutoPopup = false;
+    let changed = false;
 
     for (const record of Object.values(this.data.assignments)) {
-      const remaining = (record.dueTimestamp || 0) - nowSec;
-      if (
-        !record.removed &&
-        !record.submitted &&
-        !record.manuallyDone &&
-        !record.notifiedUrgent &&
-        remaining > 0 &&
-        remaining <= urgentThresholdSec
-      ) {
-        record.notifiedUrgent = true;
-        newlyUrgent.push(record);
+      if (record.removed || record.submitted || record.manuallyDone || !record.dueTimestamp) {
+        continue;
+      }
+
+      const remaining = record.dueTimestamp - nowSec;
+      if (remaining <= 0) continue;
+
+      if (!Array.isArray(record.notifiedStages)) {
+        record.notifiedStages = record.notifiedUrgent ? ['urgent'] : [];
+      }
+
+      // Find the most urgent stage that applies right now
+      for (const stage of stages) {
+        if (remaining <= stage.maxSec) {
+          if (!record.notifiedStages.includes(stage.key)) {
+            // Mark this stage and any less-urgent stages as notified so we don't fire 3 toasts at once
+            for (const s of stages) {
+              if (s.maxSec >= stage.maxSec && !record.notifiedStages.includes(s.key)) {
+                record.notifiedStages.push(s.key);
+              }
+            }
+            record.notifiedUrgent = true;
+            alerts[stage.key].push(record);
+            changed = true;
+          }
+          break;
+        }
+      }
+
+      // Auto-popup window once when <= 2 hours remain
+      if (remaining <= 2 * 3600 && !record.autoPopped) {
+        record.autoPopped = true;
+        shouldAutoPopup = true;
+        changed = true;
       }
     }
 
-    if (newlyUrgent.length > 0) {
+    if (changed && save) {
       this._save();
     }
-    return newlyUrgent;
+
+    return { alerts, shouldAutoPopup };
   }
 
   hasSyncedToday() {

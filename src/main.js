@@ -95,6 +95,30 @@ function showNotification(title, body) {
   notif.show();
 }
 
+function dispatchDeadlineAlerts(alerts, shouldAutoPopup) {
+  const stageTitles = [
+    { key: '1h', title: 'FINAL CALL (< 1h left!)' },
+    { key: '6h', title: 'Deadline in < 6 Hours' },
+    { key: 'urgent', title: 'Urgent Deadline Approaching' },
+  ];
+
+  for (const { key, title } of stageTitles) {
+    const list = alerts && alerts[key];
+    if (list && list.length > 0) {
+      const preview = list
+        .slice(0, 2)
+        .map((a) => `• ${a.title} (${formatRemainingShort(a.dueTimestamp)})`)
+        .join('\n');
+      const extra = list.length > 2 ? `\n+${list.length - 2} more` : '';
+      showNotification(title, `${preview}${extra}`);
+    }
+  }
+
+  if (shouldAutoPopup) {
+    showMainWindow();
+  }
+}
+
 async function performSync({ notify = true } = {}) {
   if (isSyncing) return { ok: false, error: 'Sync already in progress.' };
   const creds = getActiveCredentials();
@@ -107,7 +131,9 @@ async function performSync({ notify = true } = {}) {
 
   try {
     const result = await syncFeels(creds);
-    const { newAssignments, newlyUrgent } = storage.mergeSyncedAssignments(result.assignments);
+    const { newAssignments, alerts, shouldAutoPopup } = storage.mergeSyncedAssignments(
+      result.assignments
+    );
 
     if (notify) {
       if (newAssignments.length > 0) {
@@ -122,13 +148,7 @@ async function performSync({ notify = true } = {}) {
         );
       }
 
-      if (newlyUrgent.length > 0) {
-        const preview = newlyUrgent
-          .slice(0, 2)
-          .map((a) => `• ${a.title} (${formatRemainingShort(a.dueTimestamp)})`)
-          .join('\n');
-        showNotification('Urgent Deadline Approaching', preview);
-      }
+      dispatchDeadlineAlerts(alerts, shouldAutoPopup);
     }
 
     isSyncing = false;
@@ -360,26 +380,24 @@ app.whenReady().then(() => {
     performSync({ notify: true });
   }
 
-  // Background check every 30 minutes:
+  // Background check every 10 minutes:
   // 1) If a new day rolled over while PC stayed on, sync automatically
-  // 2) Check for newly urgent (<24h) deadlines
+  // 2) Check multi-stage deadline alerts (24h, 6h, 1h) & auto-popup (<2h)
   setInterval(() => {
     if (storage.hasCredentials() && !storage.hasSyncedToday()) {
       performSync({ notify: true });
     } else {
-      const newlyUrgent = storage.checkUrgentPending();
-      if (newlyUrgent.length > 0) {
-        const preview = newlyUrgent
-          .slice(0, 2)
-          .map((a) => `• ${a.title} (${formatRemainingShort(a.dueTimestamp)})`)
-          .join('\n');
-        showNotification('Urgent Deadline Approaching', preview);
+      const { alerts, shouldAutoPopup } = storage.checkDeadlineAlerts();
+      const hasAlerts =
+        alerts['1h'].length > 0 || alerts['6h'].length > 0 || alerts.urgent.length > 0;
+      if (hasAlerts || shouldAutoPopup) {
+        dispatchDeadlineAlerts(alerts, shouldAutoPopup);
         broadcastState();
       } else {
         updateTrayAppearance();
       }
     }
-  }, 30 * 60 * 1000);
+  }, 10 * 60 * 1000);
 });
 
 app.on('window-all-closed', (event) => {
