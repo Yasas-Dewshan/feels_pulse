@@ -10,6 +10,7 @@ const {
 } = require('electron');
 const { Storage } = require('./storage');
 const { syncFeels } = require('./feelsClient');
+const { syncGmail } = require('./emailClient');
 const { createTrayIcon } = require('./icon');
 
 // Ensure single instance
@@ -47,12 +48,16 @@ function getActiveCredentials() {
 function getFullState() {
   const settings = storage.getSettings();
   const creds = getActiveCredentials();
+  const gmailCreds = storage.getGmailCredentials();
   return {
     assignments: storage.getAssignments(),
+    notices: storage.getNotices(),
     settings,
     hasCredentials: Boolean(creds),
     isRemembered: storage.hasCredentials(),
     username: creds ? creds.username : '',
+    hasGmailCredentials: Boolean(gmailCreds),
+    gmailEmail: gmailCreds ? gmailCreds.email : '',
     isSyncing,
   };
 }
@@ -123,44 +128,79 @@ function dispatchDeadlineAlerts(alerts, shouldAutoPopup) {
 async function performSync({ notify = true } = {}) {
   if (isSyncing) return { ok: false, error: 'Sync already in progress.' };
   const creds = getActiveCredentials();
-  if (!creds) {
-    return { ok: false, error: 'Please sign in with your FEeLS credentials first.' };
+  const gmailCreds = storage.getGmailCredentials();
+  if (!creds && !gmailCreds) {
+    return { ok: false, error: 'Please sign in with your FEeLS or Gmail credentials first.' };
   }
 
   isSyncing = true;
   broadcastState();
 
-  try {
-    const result = await syncFeels(creds);
-    const { newAssignments, alerts, shouldAutoPopup } = storage.mergeSyncedAssignments(
-      result.assignments
-    );
+  const errors = [];
+  let totalCount = 0;
+  const allNewAssignments = [];
+  const mergedAlerts = { '1h': [], '6h': [], urgent: [] };
+  let triggerAutoPopup = false;
 
-    if (notify) {
-      if (newAssignments.length > 0) {
-        const preview = newAssignments
-          .slice(0, 2)
-          .map((a) => `• ${a.title} (${formatRemainingShort(a.dueTimestamp)})`)
-          .join('\n');
-        const extra = newAssignments.length > 2 ? `\n+${newAssignments.length - 2} more` : '';
-        showNotification(
-          `${newAssignments.length} New FEeLS Assignment${newAssignments.length > 1 ? 's' : ''}`,
-          `${preview}${extra}`
-        );
-      }
-
-      dispatchDeadlineAlerts(alerts, shouldAutoPopup);
+  // 1. Sync FEeLS Dashboard
+  if (creds) {
+    try {
+      const result = await syncFeels(creds);
+      const { newAssignments, alerts, shouldAutoPopup } = storage.mergeSyncedAssignments(
+        result.assignments
+      );
+      totalCount += result.assignments.length;
+      allNewAssignments.push(...newAssignments);
+      mergedAlerts['1h'].push(...alerts['1h']);
+      mergedAlerts['6h'].push(...alerts['6h']);
+      mergedAlerts.urgent.push(...alerts.urgent);
+      if (shouldAutoPopup) triggerAutoPopup = true;
+    } catch (err) {
+      errors.push(err.message);
     }
-
-    isSyncing = false;
-    broadcastState();
-    return { ok: true, count: result.assignments.length, method: result.method };
-  } catch (err) {
-    isSyncing = false;
-    storage.updateSettings({ lastSyncError: err.message });
-    broadcastState();
-    return { ok: false, error: err.message };
   }
+
+  // 2. Sync Gmail (Perusall, FEeLS reminders, confirmations, Notices)
+  if (gmailCreds) {
+    try {
+      const emailRes = await syncGmail(gmailCreds);
+      const { newAssignments, alerts, shouldAutoPopup } = storage.mergeEmailSync(emailRes);
+      totalCount += emailRes.assignments.length;
+      allNewAssignments.push(...newAssignments);
+      mergedAlerts['1h'].push(...alerts['1h']);
+      mergedAlerts['6h'].push(...alerts['6h']);
+      mergedAlerts.urgent.push(...alerts.urgent);
+      if (shouldAutoPopup) triggerAutoPopup = true;
+    } catch (err) {
+      errors.push(err.message);
+    }
+  }
+
+  if (notify) {
+    if (allNewAssignments.length > 0) {
+      const preview = allNewAssignments
+        .slice(0, 2)
+        .map((a) => `• ${a.title} (${formatRemainingShort(a.dueTimestamp)})`)
+        .join('\n');
+      const extra = allNewAssignments.length > 2 ? `\n+${allNewAssignments.length - 2} more` : '';
+      showNotification(
+        `${allNewAssignments.length} New Assignment${allNewAssignments.length > 1 ? 's' : ''}`,
+        `${preview}${extra}`
+      );
+    }
+    dispatchDeadlineAlerts(mergedAlerts, triggerAutoPopup);
+  }
+
+  isSyncing = false;
+  storage.updateSettings({
+    lastSyncError: errors.length > 0 ? errors.join(' | ') : null,
+  });
+  broadcastState();
+
+  if (errors.length > 0 && totalCount === 0) {
+    return { ok: false, error: errors.join(' | ') };
+  }
+  return { ok: true, count: totalCount, error: errors.length > 0 ? errors.join(' | ') : null };
 }
 
 function showMainWindow() {
@@ -293,6 +333,24 @@ function registerIpc() {
   ipcMain.handle('clear-credentials', () => {
     sessionCredentials = null;
     storage.clearCredentials();
+    broadcastState();
+    return { ok: true };
+  });
+
+  ipcMain.handle('save-gmail-credentials', async (_event, { email, appPassword }) => {
+    storage.saveGmailCredentials({ email, appPassword });
+    const res = await performSync({ notify: false });
+    return res;
+  });
+
+  ipcMain.handle('clear-gmail-credentials', () => {
+    storage.clearGmailCredentials();
+    broadcastState();
+    return { ok: true };
+  });
+
+  ipcMain.handle('dismiss-notice', (_event, id) => {
+    storage.dismissNotice(id);
     broadcastState();
     return { ok: true };
   });

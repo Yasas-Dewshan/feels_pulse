@@ -9,13 +9,29 @@ const DEFAULT_DATA = {
     alwaysOnTop: false,
     urgentHours: 24,
     checkIntervalMinutes: 10,
+    emailLookbackDays: 14,
     lastSyncDate: null,
     lastSyncTime: null,
     lastSyncError: null,
   },
-  credentials: null, // { encrypted: true, data: base64 } or plain fallback if safeStorage unavailable
-  assignments: {},   // keyed by assignment id
+  credentials: null,      // { encrypted: true, data: base64 }
+  gmailCredentials: null, // { encrypted: true, data: base64 }
+  assignments: {},        // keyed by assignment id
+  notices: {},            // keyed by notice id
 };
+
+function normalizeForMatch(str) {
+  return String(str || '')
+    .toLowerCase()
+    .replace(/\[deadline:[^\]]*\]/gi, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+function extractPrimaryCourseCode(str) {
+  const m = String(str || '').match(/\b(CO\s*\d{3,4})\b/i);
+  return m ? m[1].replace(/\s+/g, '').toUpperCase() : '';
+}
 
 function getDataPath() {
   return path.join(app.getPath('userData'), 'feels-pulse-data.json');
@@ -45,6 +61,7 @@ class Storage {
           ...parsed,
           settings: { ...DEFAULT_DATA.settings, ...(parsed.settings || {}) },
           assignments: parsed.assignments || {},
+          notices: parsed.notices || {},
         };
       }
     } catch (err) {
@@ -114,6 +131,204 @@ class Storage {
   clearCredentials() {
     this.data.credentials = null;
     this._save();
+  }
+
+  hasGmailCredentials() {
+    return Boolean(this.data.gmailCredentials && this.data.gmailCredentials.encrypted);
+  }
+
+  saveGmailCredentials({ email, appPassword }) {
+    if (!safeStorage.isEncryptionAvailable()) {
+      throw new Error('OS encryption (Windows DPAPI) is unavailable; refusing to store Gmail credentials unencrypted.');
+    }
+    const payload = JSON.stringify({ email: email.trim(), appPassword: appPassword.replace(/\s+/g, '') });
+    const encrypted = safeStorage.encryptString(payload);
+    this.data.gmailCredentials = {
+      encrypted: true,
+      data: encrypted.toString('base64'),
+    };
+    this._save();
+  }
+
+  getGmailCredentials() {
+    if (!this.data.gmailCredentials || !this.data.gmailCredentials.encrypted) return null;
+    try {
+      if (!safeStorage.isEncryptionAvailable()) return null;
+      const buf = Buffer.from(this.data.gmailCredentials.data, 'base64');
+      const jsonStr = safeStorage.decryptString(buf);
+      const parsed = JSON.parse(jsonStr);
+      return {
+        email: parsed.email,
+        appPassword: parsed.appPassword,
+        lookbackDays: this.data.settings.emailLookbackDays || 14,
+      };
+    } catch (err) {
+      console.error('Failed to decrypt Gmail credentials:', err);
+      return null;
+    }
+  }
+
+  clearGmailCredentials() {
+    this.data.gmailCredentials = null;
+    this._save();
+  }
+
+  getNotices() {
+    const nowSec = Math.floor(Date.now() / 1000);
+    return Object.values(this.data.notices || {})
+      .filter((n) => !n.dismissed && (!n.expiresAt || n.expiresAt > nowSec))
+      .sort((a, b) => (b.sentTimestamp || 0) - (a.sentTimestamp || 0));
+  }
+
+  dismissNotice(id) {
+    const notice = this.data.notices && this.data.notices[String(id)];
+    if (!notice) return null;
+    notice.dismissed = true;
+    this._save();
+    return notice;
+  }
+
+  _findDuplicateAssignment(item) {
+    const targetTitle = normalizeForMatch(item.title);
+    const targetCode =
+      extractPrimaryCourseCode(item.courseShortName) || extractPrimaryCourseCode(item.courseName);
+
+    for (const existing of Object.values(this.data.assignments)) {
+      if (existing.id === String(item.id)) return existing;
+      const existingTitle = normalizeForMatch(existing.title);
+      if (!targetTitle || !existingTitle) continue;
+
+      const titleMatch =
+        existingTitle === targetTitle ||
+        (existingTitle.length >= 8 && targetTitle.includes(existingTitle)) ||
+        (targetTitle.length >= 8 && existingTitle.includes(targetTitle));
+
+      if (!titleMatch) continue;
+
+      const existingCode =
+        extractPrimaryCourseCode(existing.courseShortName) ||
+        extractPrimaryCourseCode(existing.courseName);
+
+      // Same course code OR due dates within 48h -> definitely the same assignment
+      if (targetCode && existingCode && targetCode === existingCode) {
+        return existing;
+      }
+      if (
+        item.dueTimestamp &&
+        existing.dueTimestamp &&
+        Math.abs(item.dueTimestamp - existing.dueTimestamp) <= 48 * 3600
+      ) {
+        return existing;
+      }
+      // Exact same title even without course code
+      if (existingTitle === targetTitle) {
+        return existing;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Merges email-sourced assignments (deduplicated against FEeLS & existing items),
+   * applies FEeLS submission confirmations, and stores/prunes Notices.
+   */
+  mergeEmailSync({ assignments = [], confirmations = [], notices = [] }) {
+    const today = getTodayDateString();
+    const nowSec = Math.floor(Date.now() / 1000);
+    const newAssignments = [];
+
+    // 1. Merge email assignments with strict deduplication
+    for (const item of assignments) {
+      const dup = this._findDuplicateAssignment(item);
+      if (dup) {
+        // Already exists (from FEeLS dashboard or earlier email) — never duplicate!
+        if (!dup.removed && dup.source === 'perusall' && item.dueTimestamp) {
+          dup.dueTimestamp = item.dueTimestamp;
+          if (item.note) dup.note = item.note;
+          dup.lastUpdated = nowSec;
+        }
+        continue;
+      }
+
+      const id = String(item.id);
+      const record = {
+        id,
+        title: item.title,
+        courseName: item.courseName || 'University Email',
+        courseShortName: item.courseShortName || '',
+        dueTimestamp: item.dueTimestamp,
+        url: item.url || '',
+        moduleType: item.moduleType || 'email',
+        source: item.source || 'email',
+        note: item.note || '',
+        submitted: Boolean(item.submitted),
+        manuallyDone: false,
+        removed: false,
+        firstSeenDate: today,
+        firstSeenAt: nowSec,
+        notifiedUrgent: false,
+        notifiedStages: [],
+        autoPopped: false,
+        lastUpdated: nowSec,
+      };
+      this.data.assignments[id] = record;
+      newAssignments.push(record);
+    }
+
+    // 2. Apply FEeLS submission confirmations from email
+    for (const conf of confirmations) {
+      const match = this._findDuplicateAssignment({
+        id: '__conf__',
+        title: conf.title,
+        courseName: conf.courseCode,
+        courseShortName: conf.courseCode,
+      });
+      if (match && !match.removed) {
+        match.submitted = true;
+      }
+    }
+
+    // 2b. Auto-prune long-overdue email-sourced assignments (> 48h past deadline)
+    const overdueCutoff = nowSec - 48 * 3600;
+    for (const [id, record] of Object.entries(this.data.assignments)) {
+      if (
+        (record.source === 'perusall' || record.source === 'email') &&
+        !record.removed &&
+        !record.submitted &&
+        record.dueTimestamp &&
+        record.dueTimestamp < overdueCutoff
+      ) {
+        delete this.data.assignments[id];
+      }
+    }
+
+    // 3. Merge Notices and auto-prune expired ones
+    if (!this.data.notices) this.data.notices = {};
+    for (const n of notices) {
+      const id = String(n.id);
+      if (n.expiresAt && n.expiresAt <= nowSec) continue; // already expired
+      if (this.data.notices[id]) {
+        // Preserve dismissed state
+        continue;
+      }
+      this.data.notices[id] = {
+        ...n,
+        id,
+        dismissed: false,
+      };
+    }
+
+    // Auto-remove expired notices
+    for (const [id, n] of Object.entries(this.data.notices)) {
+      if (n.expiresAt && n.expiresAt <= nowSec) {
+        delete this.data.notices[id];
+      }
+    }
+
+    const { alerts, shouldAutoPopup } = this.checkDeadlineAlerts({ save: false });
+    this._save();
+
+    return { newAssignments, alerts, shouldAutoPopup };
   }
 
   getAssignments() {

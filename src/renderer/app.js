@@ -17,6 +17,7 @@ const els = {
   statUrgent: document.getElementById('statUrgent'),
   statNew: document.getElementById('statNew'),
   filterTabs: document.getElementById('filterTabs'),
+  noticesBadge: document.getElementById('noticesBadge'),
   groupTabs: document.getElementById('groupTabs'),
   searchInput: document.getElementById('searchInput'),
   clearSearchBtn: document.getElementById('clearSearchBtn'),
@@ -41,6 +42,11 @@ const els = {
   modalMessage: document.getElementById('modalMessage'),
   saveCredsBtn: document.getElementById('saveCredsBtn'),
   signOutBtn: document.getElementById('signOutBtn'),
+  gmailEmailInput: document.getElementById('gmailEmailInput'),
+  gmailPassInput: document.getElementById('gmailPassInput'),
+  gmailMessage: document.getElementById('gmailMessage'),
+  saveGmailBtn: document.getElementById('saveGmailBtn'),
+  clearGmailBtn: document.getElementById('clearGmailBtn'),
   quitAppBtn: document.getElementById('quitAppBtn'),
 };
 
@@ -110,6 +116,11 @@ function renderCard(item) {
   const urgencyClass = isDone || isRemoved ? '' : `urgency-${urgency}`;
 
   const badges = [];
+  if (item.source === 'perusall') {
+    badges.push('<span class="badge badge-perusall">Perusall</span>');
+  } else if (item.source === 'email') {
+    badges.push('<span class="badge badge-email">Email</span>');
+  }
   if (item.isCustom) {
     badges.push('<span class="badge badge-custom">Custom</span>');
   }
@@ -166,6 +177,37 @@ function renderCard(item) {
   `;
 }
 
+function renderNoticeCard(notice) {
+  const sentStr = notice.sentTimestamp ? formatDueDate(notice.sentTimestamp) : '';
+  return `
+    <div class="card notice-card" data-id="${escapeHtml(notice.id)}">
+      <div class="card-body">
+        <div class="card-top">
+          <div class="card-title-wrap">
+            ${
+              notice.url
+                ? `<a class="card-title" data-action="open" data-url="${escapeHtml(notice.url)}">${escapeHtml(notice.title)}</a>`
+                : `<span class="card-title" style="cursor:default;">${escapeHtml(notice.title)}</span>`
+            }
+            <span class="badge badge-notice">${escapeHtml(notice.category || 'Notice')}</span>
+          </div>
+          <button class="card-action-btn delete-btn" data-action="dismiss-notice" data-id="${escapeHtml(notice.id)}" title="Dismiss notice">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2">
+              <line x1="18" y1="6" x2="6" y2="18" />
+              <line x1="6" y1="6" x2="18" y2="18" />
+            </svg>
+          </button>
+        </div>
+        <div class="card-course" data-action="filter-course" data-course="${escapeHtml(notice.courseName)}">${escapeHtml(notice.courseName)}</div>
+        ${notice.snippet ? `<div class="notice-snippet">${escapeHtml(notice.snippet)}</div>` : ''}
+        <div class="card-footer">
+          <span class="due-date">${sentStr}</span>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
 function render() {
   if (!appState) return;
 
@@ -204,6 +246,14 @@ function render() {
   els.statUrgent.textContent = urgentItems.length;
   els.statNew.textContent = newItems.length;
 
+  const notices = appState.notices || [];
+  if (notices.length > 0) {
+    els.noticesBadge.textContent = notices.length;
+    els.noticesBadge.classList.remove('hidden');
+  } else {
+    els.noticesBadge.classList.add('hidden');
+  }
+
   // Highlight active stat pill
   els.statsBar.querySelectorAll('.stat-pill').forEach((btn) => {
     const isMatch = currentFilter === 'active' && btn.dataset.stat === currentStatFilter;
@@ -214,6 +264,35 @@ function render() {
   els.filterTabs.querySelectorAll('.seg-btn').forEach((b) => {
     b.classList.toggle('active', b.dataset.filter === currentFilter);
   });
+
+  // Notices Tab (no progress bar, auto-expires after event time)
+  if (currentFilter === 'notices') {
+    let noticeList = notices;
+    if (searchQuery) {
+      const q = searchQuery.toLowerCase();
+      noticeList = noticeList.filter(
+        (n) =>
+          (n.title && n.title.toLowerCase().includes(q)) ||
+          (n.courseName && n.courseName.toLowerCase().includes(q)) ||
+          (n.snippet && n.snippet.toLowerCase().includes(q))
+      );
+    }
+    if (noticeList.length === 0) {
+      els.assignmentList.innerHTML = `
+        <div class="empty-state">
+          <h3>${appState.hasGmailCredentials ? 'No active notices' : 'Connect Gmail for Notices'}</h3>
+          <p>${
+            appState.hasGmailCredentials
+              ? 'Relevant course announcements and exam notices will appear here and auto-expire after their date passes.'
+              : 'Open Settings to connect your university Gmail (read-only) for Perusall assignments and course notices.'
+          }</p>
+        </div>
+      `;
+      return;
+    }
+    els.assignmentList.innerHTML = noticeList.map(renderNoticeCard).join('');
+    return;
+  }
 
   // If no credentials yet, show welcome CTA
   if (!appState.hasCredentials) {
@@ -307,6 +386,10 @@ function openSettings() {
     els.urgentHoursInput.value = appState.settings.urgentHours || 24;
     els.checkIntervalInput.value = appState.settings.checkIntervalMinutes || 10;
     els.signOutBtn.classList.toggle('hidden', !appState.hasCredentials);
+    els.gmailEmailInput.value = appState.gmailEmail || '';
+    els.gmailPassInput.value = '';
+    els.clearGmailBtn.classList.toggle('hidden', !appState.hasGmailCredentials);
+    els.gmailMessage.classList.add('hidden');
   }
   els.modalMessage.classList.add('hidden');
   els.settingsModal.classList.remove('hidden');
@@ -413,6 +496,11 @@ els.assignmentList.addEventListener('click', (e) => {
     window.feelsAPI.setRemoved(restoreBtn.dataset.id, false);
     return;
   }
+  const dismissBtn = e.target.closest('[data-action="dismiss-notice"]');
+  if (dismissBtn) {
+    window.feelsAPI.dismissNotice(dismissBtn.dataset.id);
+    return;
+  }
   const courseEl = e.target.closest('[data-action="filter-course"]');
   if (courseEl && courseEl.dataset.course) {
     searchQuery = courseEl.dataset.course;
@@ -470,6 +558,43 @@ els.credsForm.addEventListener('submit', async (e) => {
 els.signOutBtn.addEventListener('click', async () => {
   await window.feelsAPI.clearCredentials();
   closeSettings();
+});
+
+els.saveGmailBtn.addEventListener('click', async () => {
+  const email = els.gmailEmailInput.value.trim();
+  const appPassword = els.gmailPassInput.value.trim();
+  if (!email || !appPassword) {
+    els.gmailMessage.textContent = 'Enter both your Gmail address and 16-character App Password.';
+    els.gmailMessage.className = 'modal-message';
+    return;
+  }
+
+  els.saveGmailBtn.disabled = true;
+  els.saveGmailBtn.textContent = 'Connecting...';
+  els.gmailMessage.classList.add('hidden');
+
+  const res = await window.feelsAPI.saveGmailCredentials({ email, appPassword });
+
+  els.saveGmailBtn.disabled = false;
+  els.saveGmailBtn.textContent = 'Connect Gmail';
+
+  if (res.ok && !res.error) {
+    els.gmailMessage.textContent = 'Gmail connected & synced!';
+    els.gmailMessage.className = 'modal-message ok';
+    els.clearGmailBtn.classList.remove('hidden');
+  } else {
+    els.gmailMessage.textContent = res.error || 'Failed to connect Gmail.';
+    els.gmailMessage.className = 'modal-message';
+  }
+});
+
+els.clearGmailBtn.addEventListener('click', async () => {
+  await window.feelsAPI.clearGmailCredentials();
+  els.gmailEmailInput.value = '';
+  els.gmailPassInput.value = '';
+  els.clearGmailBtn.classList.add('hidden');
+  els.gmailMessage.textContent = 'Gmail disconnected.';
+  els.gmailMessage.className = 'modal-message ok';
 });
 
 // Initialize

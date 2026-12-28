@@ -80,6 +80,7 @@
       <div class="segmented" id="filterTabs">
         <button class="seg-btn active" data-filter="active">Active</button>
         <button class="seg-btn" data-filter="completed">Done</button>
+        <button class="seg-btn" data-filter="notices">Notices <span id="noticesBadge" class="tab-count hidden">0</span></button>
         <button class="seg-btn" data-filter="removed">Removed</button>
       </div>
       <div class="segmented" id="groupTabs">
@@ -191,6 +192,23 @@
           <div class="modal-actions">
             <button type="submit" id="saveCredsBtn" class="btn-primary">Save &amp; Sync</button>
             <button type="button" id="signOutBtn" class="btn-secondary hidden">Sign Out</button>
+          </div>
+
+          <div class="divider"></div>
+
+          <div class="section-heading">Gmail Sync (Perusall &amp; Notices — Read-Only)</div>
+          <label class="field">
+            <span>University Gmail</span>
+            <input type="email" id="gmailEmailInput" placeholder="e.g. e20xxx@eng.pdn.ac.lk" />
+          </label>
+          <label class="field">
+            <span>Google App Password (16 chars)</span>
+            <input type="password" id="gmailPassInput" placeholder="xxxx xxxx xxxx xxxx" />
+          </label>
+          <div id="gmailMessage" class="modal-message hidden"></div>
+          <div class="modal-actions">
+            <button type="button" id="saveGmailBtn" class="btn-secondary" style="flex:1;">Connect Gmail</button>
+            <button type="button" id="clearGmailBtn" class="btn-secondary hidden">Disconnect</button>
           </div>
 
           <div class="divider"></div>
